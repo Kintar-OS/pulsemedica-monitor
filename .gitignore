@@ -1,0 +1,6 @@
+.env
+data/seen.db
+data/monitor.log*
+__pycache__/
+*.pyc
+.venv/

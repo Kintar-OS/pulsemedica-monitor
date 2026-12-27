@@ -1,0 +1,65 @@
+sources:
+  pulsemedica:
+    urls:
+      - https://www.pulsemedica.com
+      - https://www.pulsemedica.com/news
+    # Le site ne parle que de leur laser : un mot sur les essais suffit
+    keywords:
+      essai_humain:
+        - FIH
+        - trial
+        - study
+        - studies
+        - human
+        - patient
+        - FDA
+        - Health Canada
+  reddit:
+    subreddit: EyeFloaters
+    limit: 100  # maximum accepté par Arctic Shift
+    # Un post est gardé s'il contient au moins un mot de CHAQUE groupe
+    keywords:
+      essai_humain:
+        - FIH  # First-In-Human : premier essai sur l'humain
+        - first in human
+        - first patient
+        - human trial
+        - human test
+        - human testing
+        - human study
+        - human studies
+        - human clinical
+        - in humans
+        - on humans
+        - clinical trial
+        - clinical study
+        - clinical studies
+        - controlled trial
+        - treatment trial
+        - treatment study
+        - clinicaltrials.gov
+      laser:
+        - laser
+        - YAG
+        - vitreolysis
+        - femtosecond
+        - nanobubble
+        - pulsemedica
+        - pulse medica
+  clinicaltrials:
+    # Un essai est gardé s'il correspond à au moins une de ces recherches
+    searches:
+      - sponsor: PulseMedica
+      - condition: vitreous floaters OR vitreous opacities OR floaters
+        intervention: laser OR vitreolysis OR YAG OR femtosecond
+
+schedule:
+  interval_hours: 24
+
+notifications:
+  email:
+    enabled: true
+    smtp_server: mail.gmx.com
+    smtp_port: 587
+  telegram:
+    enabled: true
