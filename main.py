@@ -42,12 +42,20 @@ def load_config() -> dict:
         return yaml.safe_load(f)
 
 
+ENV_KEYS = ("EMAIL_FROM", "EMAIL_PASSWORD", "EMAIL_TO", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")
+CHANNELS = {"email": email_notifier, "telegram": telegram_notifier}
+
+
 def load_env() -> dict:
+    """Lit les identifiants dans .env, puis dans les variables d'environnement (secrets GitHub)."""
+    env = {}
     env_path = os.path.join(BASE_DIR, ".env")
     if os.path.exists(env_path):
-        return dotenv_values(env_path)
-    logger.warning("Fichier .env non trouvé, les notifications ne fonctionneront pas")
-    return {}
+        env.update({key: value for key, value in dotenv_values(env_path).items() if value})
+    env.update({key: os.environ[key] for key in ENV_KEYS if os.environ.get(key)})
+    if not env:
+        logger.warning("Aucun identifiant trouvé (.env ou secrets), les notifications ne fonctionneront pas")
+    return env
 
 
 def notify(items: list[dict], config: dict, env: dict) -> bool:
@@ -57,16 +65,35 @@ def notify(items: list[dict], config: dict, env: dict) -> bool:
     Un seul succès suffit, sinon un canal en panne ferait renvoyer les mêmes
     résultats sur l'autre à chaque cycle.
     """
-    channels = {"email": email_notifier, "telegram": telegram_notifier}
-    enabled = [mod for name, mod in channels.items() if config["notifications"][name]["enabled"]]
+    enabled = [mod for name, mod in CHANNELS.items() if config["notifications"][name]["enabled"]]
     if not enabled:
         return True
     results = [mod.send(items, config, env) for mod in enabled]
     return any(results)
 
 
-def run_check(config: dict, env: dict):
-    """Exécute un cycle de vérification complet."""
+def send_test(config: dict, env: dict) -> bool:
+    """Envoie un message de test sur chaque canal activé. Retourne True si tous ont réussi."""
+    item = {
+        "title": "Message de test : les notifications fonctionnent",
+        "text": "Message de test",
+        "url": "https://github.com/Kintar-OS/pulsemedica-monitor/actions",
+        "source": "test",
+    }
+    ok = True
+    for name, mod in CHANNELS.items():
+        if config["notifications"][name]["enabled"]:
+            sent = mod.send([item], config, env)
+            logger.info("Test %s : %s", name, "OK" if sent else "ÉCHEC")
+            ok = ok and sent
+    return ok
+
+
+def run_check(config: dict, env: dict) -> tuple[list[dict], bool]:
+    """Exécute un cycle de vérification complet.
+
+    Retourne les nouveaux résultats, et False si aucune notification n'a pu partir.
+    """
     logger.info("=" * 60)
     logger.info("Début du cycle de vérification")
     found = []
@@ -89,6 +116,7 @@ def run_check(config: dict, env: dict):
     # 4. Ne garder que les nouveautés (un même contenu peut apparaître sur plusieurs pages)
     unique = {item_key(item): item for item in found}
     new_items = [item for item in unique.values() if not is_seen(item)]
+    delivered = True
 
     # 5. Notifications
     if new_items:
@@ -98,12 +126,13 @@ def run_check(config: dict, env: dict):
             mark_seen(new_items)
         else:
             logger.warning("Aucune notification envoyée, nouvel essai au prochain cycle")
+            delivered = False
     else:
         logger.info("Aucun nouveau résultat")
 
     logger.info("Fin du cycle de vérification")
     logger.info("=" * 60)
-    return new_items
+    return new_items, delivered
 
 
 def main():
@@ -125,7 +154,15 @@ def main():
         action="store_true",
         help="Afficher ton TELEGRAM_CHAT_ID (après avoir écrit un message au bot)",
     )
+    parser.add_argument(
+        "--test-notif",
+        action="store_true",
+        help="Envoyer un message de test par email et Telegram",
+    )
     args = parser.parse_args()
+
+    if args.test_notif:
+        sys.exit(0 if send_test(load_config(), load_env()) else 1)
 
     if args.telegram_id:
         telegram_notifier.print_chat_ids(load_env())
@@ -133,7 +170,7 @@ def main():
 
     if not args.once and not args.daemon:
         parser.print_help()
-        print("\nUtilise --once pour un test ou --daemon pour le mode continu.")
+        print("\nUtilise --once pour une vérification, --test-notif pour tester les envois, ou --daemon pour le mode continu.")
         sys.exit(1)
 
     config = load_config()
@@ -141,8 +178,10 @@ def main():
 
     if args.once:
         logger.info("Mode one-shot")
-        results = run_check(config, env)
+        results, delivered = run_check(config, env)
         logger.info("Terminé. %d résultat(s) nouveau(x).", len(results))
+        if not delivered:
+            sys.exit(1)  # fait échouer la tâche GitHub, qui t'envoie alors un email
 
     elif args.daemon:
         interval = config["schedule"]["interval_hours"]

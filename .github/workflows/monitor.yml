@@ -1,0 +1,61 @@
+name: PulseMedica Monitor
+
+on:
+  schedule:
+    # Heure UTC : 7 h 17 = 8 h 17 à Paris en hiver, 9 h 17 en été.
+    # Minute non ronde, car GitHub retarde souvent les tâches lancées à l'heure pile.
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "Envoyer aussi un message de test"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write # pour sauvegarder l'historique dans le dépôt
+
+concurrency:
+  group: monitor
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+      EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
+      EMAIL_TO: ${{ secrets.EMAIL_TO }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Installer les dépendances
+        run: pip install -r requirements.txt
+
+      - name: Message de test
+        if: ${{ inputs.test }}
+        run: python main.py --test-notif
+
+      - name: Vérification
+        run: python main.py --once
+
+      - name: Sauvegarder l'historique
+        if: ${{ always() }}
+        run: |
+          git add --force data/seen.db
+          if git diff --cached --quiet; then
+            echo "Historique inchangé"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Mise à jour de l'historique"
+          git pull --rebase
+          git push
