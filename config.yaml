@@ -52,6 +52,15 @@ sources:
       - sponsor: PulseMedica
       - condition: vitreous floaters OR vitreous opacities OR floaters
         intervention: laser OR vitreolysis OR YAG OR femtosecond
+  f5bot:
+    # Relaie sur Telegram les alertes F5Bot reçues dans ta boîte mail.
+    # Lecture seule : seuls les emails de F5Bot sont ouverts, rien n'est modifié.
+    enabled: true
+    imap_server: imap.gmx.com
+    folders:
+      - INBOX
+      - Dossier Spam
+    days: 7  # âge maximum des alertes relayées
 
 schedule:
   interval_hours: 24

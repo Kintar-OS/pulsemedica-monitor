@@ -26,11 +26,12 @@ def _get_connection():
 def item_key(item: dict) -> str:
     """Identifiant unique d'un résultat.
 
-    Reddit : l'URL du post, pour ne pas renotifier un post modifié.
+    Reddit et F5Bot : l'URL du post, pour ne pas renotifier un post modifié, ni
+    envoyer deux fois un post trouvé par les deux sources.
     PulseMedica : le contenu, car tous les blocs d'une page partagent la même URL.
     ClinicalTrials : le contenu, pour signaler aussi les changements de statut.
     """
-    if item["source"] == "reddit":
+    if item["source"] in ("reddit", "f5bot"):
         return item["url"]
     content_hash = hashlib.sha256(item["text"].encode("utf-8")).hexdigest()
     return f"{item['source']}:{content_hash}"

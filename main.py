@@ -15,7 +15,7 @@ import schedule
 import yaml
 from dotenv import dotenv_values
 
-from scrapers import clinicaltrials, pulsemedica, reddit
+from scrapers import clinicaltrials, f5bot, pulsemedica, reddit
 from notifiers import email_notifier, telegram_notifier
 from storage.db import is_seen, item_key, mark_seen
 
@@ -44,6 +44,8 @@ def load_config() -> dict:
 
 ENV_KEYS = ("EMAIL_FROM", "EMAIL_PASSWORD", "EMAIL_TO", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")
 CHANNELS = {"email": email_notifier, "telegram": telegram_notifier}
+# Sources à ne pas envoyer sur un canal : les alertes F5Bot sont déjà arrivées par email
+SKIPPED_SOURCES = {"email": {"f5bot"}}
 
 
 def load_env() -> dict:
@@ -58,18 +60,25 @@ def load_env() -> dict:
     return env
 
 
-def notify(items: list[dict], config: dict, env: dict) -> bool:
-    """Envoie les résultats sur chaque canal activé.
+def notify(items: list[dict], config: dict, env: dict) -> list[dict]:
+    """Envoie les résultats sur chaque canal activé et retourne ceux qui sont arrivés.
 
-    Retourne True si au moins un envoi a réussi, ou si aucun canal n'est activé.
-    Un seul succès suffit, sinon un canal en panne ferait renvoyer les mêmes
-    résultats sur l'autre à chaque cycle.
+    Un résultat compte comme arrivé si un des canaux qui le transportent a réussi
+    (sinon un canal en panne ferait renvoyer les mêmes résultats sur l'autre à
+    chaque cycle), ou si aucun canal activé ne le transporte.
     """
-    enabled = [mod for name, mod in CHANNELS.items() if config["notifications"][name]["enabled"]]
-    if not enabled:
-        return True
-    results = [mod.send(items, config, env) for mod in enabled]
-    return any(results)
+    carried, delivered = set(), set()
+    for name, mod in CHANNELS.items():
+        if not config["notifications"][name]["enabled"]:
+            continue
+        channel_items = [item for item in items if item["source"] not in SKIPPED_SOURCES.get(name, ())]
+        if not channel_items:
+            continue
+        keys = {item_key(item) for item in channel_items}
+        carried |= keys
+        if mod.send(channel_items, config, env):
+            delivered |= keys
+    return [item for item in items if item_key(item) in delivered or item_key(item) not in carried]
 
 
 def send_test(config: dict, env: dict) -> bool:
@@ -92,7 +101,7 @@ def send_test(config: dict, env: dict) -> bool:
 def run_check(config: dict, env: dict) -> tuple[list[dict], bool]:
     """Exécute un cycle de vérification complet.
 
-    Retourne les nouveaux résultats, et False si aucune notification n'a pu partir.
+    Retourne les nouveaux résultats, et False si certains n'ont pas pu être envoyés.
     """
     logger.info("=" * 60)
     logger.info("Début du cycle de vérification")
@@ -113,19 +122,24 @@ def run_check(config: dict, env: dict) -> tuple[list[dict], bool]:
     # 3. Essais cliniques
     found.extend(clinicaltrials.scrape(config["sources"]["clinicaltrials"]["searches"]))
 
-    # 4. Ne garder que les nouveautés (un même contenu peut apparaître sur plusieurs pages)
+    # 4. Alertes F5Bot reçues par email
+    f5_config = config["sources"]["f5bot"]
+    if f5_config["enabled"]:
+        found.extend(f5bot.scrape(env, f5_config["imap_server"], f5_config["folders"], f5_config["days"]))
+
+    # 5. Ne garder que les nouveautés (un même contenu peut apparaître sur plusieurs pages)
     unique = {item_key(item): item for item in found}
     new_items = [item for item in unique.values() if not is_seen(item)]
     delivered = True
 
-    # 5. Notifications
+    # 6. Notifications
     if new_items:
         logger.info("%d nouveau(x) résultat(s) trouvé(s)", len(new_items))
 
-        if notify(new_items, config, env):
-            mark_seen(new_items)
-        else:
-            logger.warning("Aucune notification envoyée, nouvel essai au prochain cycle")
+        sent = notify(new_items, config, env)
+        mark_seen(sent)
+        if len(sent) < len(new_items):
+            logger.warning("%d résultat(s) non envoyé(s), nouvel essai au prochain cycle", len(new_items) - len(sent))
             delivered = False
     else:
         logger.info("Aucun nouveau résultat")
